@@ -25,9 +25,8 @@ SELECT p.parameter_id           AS substance_id,
        p.parameter_omschrijving AS substance_description,
        p."CAS" as cas
 FROM public.parameter p
-         join (select distinct parameter_id from public.trend_locatie) tlp on tlp.parameter_id=p.parameter_id
--- TO DO: ook parameters toevoegen voor meetdata waarvoor uberhaupt geen trends zijn? (voorlopig niet)
-where p."CAS" <> 'NVT'
+where p.chemtrend=true
+-- and p."CAS" <> 'NVT'
 ;
 
 -- locations:
@@ -39,8 +38,12 @@ select
     l.meetpunt_omschrijving as omschrijving,
     w.waterbeheerder_omschrijving as waterbeheerder,
     st_transform(l.geometry, 4326) as geom
+    , kwt.groep as zoet_zout
+    , case when kwt.groep='zout' then true when kwt.groep='zoet' then false end zout
+    , kwt.code krw_watertype
 -- into chemtrend.location
 from public.locatie l
+left join public.krw_watertype kwt on kwt.id=l.krw_watertype_id
 left join public.waterbeheerder w on w.waterbeheerder_id=l.waterbeheerder_id
 where st_isempty(l.geometry)=false
 -- gebruik alleen locaties waarbij tenminste een trend of meting (zonder trend) bij is
@@ -64,10 +67,12 @@ select tr.meetpunt_id,l.location_code
      , tr.waarden as y_value_meting
      , null::decimal as y_value_lowess
      , null::decimal y_value_theil_sen
-     , 'MKN' as h1_label
-     , null::numeric as h1_value -- TO DO
-     , 'MAC' as h2_label
-     , null::numeric as h2_value -- TO DO
+     , np1.norm_type as h1_label
+     , np1.norm as h1_label_detail
+     , np1.waarde::numeric as h1_value
+     , np2.norm_type as h2_label
+     , np2.norm as h2_label_detail
+     , np2.waarde::numeric as h2_value
      , null as color
      , 'notrend' as trend_direction
      , tp.id as trend_period
@@ -77,11 +82,22 @@ from (
          -- all measurement data without trends for the combination location&parameter
         select * from public.metingen where trend=false
      ) tr
+join public.kwaliteitsoordeel k on k.kwaliteitsoordeel_id=tr.kwaliteitsoordeel_id
 join chemtrend.substance s on s.substance_id=tr.parameter_id
+join public.parameter p on p.parameter_id=tr.parameter_id
 join chemtrend.location l on l.meetpunt_id=tr.meetpunt_id
 join public.eenheid e on e.eenheid_id=tr.eenheid_id
 join public.hoedanigheid h on h.hoedanigheid_id=tr.hoedanigheid_id
+--     gebruik alleen de 'standaard' hoedanigheid van een parameter
+    and h.hoedanigheid_id=p.hoedanigheid_id
 join chemtrend.trend_period tp on tp.start <= tr.datum
+left join public.norm_parameter np1 on np1.parameter_id=s.substance_id and np1.norm_volgorde=1 and np1.zout=l.zout
+    and np1.norm_type='JG-MKN' and np1.eenheid_id=e.eenheid_id
+    and np1.bijzondere_norm=false and NOT (l.krw_watertype = any(np1.verberg_jg_voor_krwtype))
+left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
+    and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
+    and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ;
 
 -- view with locations as geojson
@@ -152,7 +168,7 @@ $ff$ language plpgsql;
 -- from chemtrend.location_substance;
 
 -- view with trend data (to plot the measurements and trends)
-drop view if exists chemtrend.trend;
+drop view if exists chemtrend.trend cascade;
 create or replace view chemtrend.trend as
 select *
 from (
@@ -171,10 +187,12 @@ from (
     , tr.waarde_meting as y_value_meting
     , tr.lowline_y as y_value_lowess
     , tr.ats_y y_value_theil_sen
-    , 'MKN' as h1_label
-    , null::numeric as h1_value -- TO DO
-    , 'MAC' as h2_label
-    , null::numeric as h2_value -- TO DO
+     , np1.norm_type as h1_label
+     , np1.norm as h1_label_detail
+     , np1.waarde::numeric as h1_value
+     , np2.norm_type as h2_label
+     , np2.norm as h2_label_detail
+     , np2.waarde::numeric as h2_value
     , case tr.trend_conclusie
         when 1 then 'red'
         when 0 then 'grey'
@@ -194,6 +212,14 @@ from (
     join chemtrend.location l on l.meetpunt_id=tr.meetpunt_id
     join public.eenheid e on e.eenheid_id=tr.eenheid_id
     join public.hoedanigheid h on h.hoedanigheid_id=tr.hoedanigheid_id
+    join public.kwaliteitsoordeel k on k.kwaliteitsoordeel_id=tr.kwaliteitsoordeel_id
+    left join public.norm_parameter np1 on np1.parameter_id=s.substance_id and np1.norm_volgorde=1 and np1.zout=l.zout
+        and np1.norm_type='JG-MKN' and np1.eenheid_id=e.eenheid_id
+        and np1.bijzondere_norm=false and NOT (l.krw_watertype = any(np1.verberg_jg_voor_krwtype))
+    left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
+        and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
+        and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+    where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ) x
 ;
 
@@ -281,6 +307,37 @@ join public.regio r on r.regio_id=tr.regio_id
 join public.regio_type rt on rt.regio_type_id=r.regio_type_id
 ;
 
+-- view for yearly averages (both calculated jgm as krw-toetsresulaten)
+drop view if exists chemtrend.yearly_average cascade;
+create or replace view chemtrend.yearly_average as
+select *
+from (
+    select ya.meetpunt_id, l.location_code
+    , s.substance_id, s.substance_code, s.substance_description
+    , 'jaargemiddelde' as category
+    , 'jaar' as x_label
+    , s.substance_code || ' [' || e.eenheid_code || ' ' || h.hoedanigheid_code || ']' as y_label
+    , ya.jaar as x_value_step
+    , ya.jgm as y_value_step_jgm
+    , ya.krw_gemiddelde::numeric as y_value_step_krw
+    , tp.id as trend_period
+    , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit
+    -- select *
+    from (
+        select jgm.*
+        , krw.numeriekewaarde as krw_gemiddelde
+        from public.jaargemiddelde jgm
+        left join public.krw_toetsresultaten_laatste_rapportage_jgm krw
+            on krw.meetpunt_id=jgm.meetpunt_id and krw.meetjaar=jgm.jaar and krw.parameter_id=jgm.parameter_id
+    ) ya
+    join chemtrend.substance s on s.substance_id=ya.parameter_id
+    join chemtrend.location l on l.meetpunt_id=ya.meetpunt_id
+    join public.eenheid e on e.eenheid_id=ya.eenheid_id
+    join public.hoedanigheid h on h.hoedanigheid_id=ya.hoedanigheid_id
+    join chemtrend.trend_period tp on extract(year from tp.start) <= ya.jaar
+) x
+;
+
 -- function to return regional polygons based on given coordinates as geojson
 drop function if exists chemtrend.region_geojson(x decimal, y decimal);
 create or replace function chemtrend.region_geojson(x decimal, y decimal)
@@ -350,17 +407,40 @@ select ($$
         and trend_period = '%4$s'
     )
     , tr_graph as (
-        select title, subtitle_1, subtitle_2, h1_label, h1_value, h2_label, h2_value, color, trend_direction, unit
+        select title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
         , json_agg(x_value order by x_value) x_value
         , json_agg(y_value_meting order by x_value) y_value_meting
         , json_agg(y_value_lowess order by x_value) y_value_lowess
         , json_agg(y_value_theil_sen order by x_value) y_value_theil_sen
         , json_agg(point_filled order by x_value) point_filled
         from tr_detail
-        group by title, subtitle_1, subtitle_2, h1_label, h1_value, h2_label, h2_value, color, trend_direction, unit
+        group by title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
     )
-    select json_agg(trg.*) as graph
+    , tr_detail_ya as (
+        select *
+        from chemtrend.yearly_average
+        where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
+        and substance_id = '%3$s'
+        and trend_period = '%4$s'
+    )
+    , tr_graph_ya as (
+        select location_code, substance_code, unit, meetpunt_id
+        , json_agg(x_value_step order by x_value_step) x_value
+        , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
+        , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
+        from tr_detail_ya
+        group by location_code, substance_code, unit, meetpunt_id
+    )
+    select json_agg(
+        to_jsonb(trg)
+        || jsonb_build_object(
+               'x_step_value', ya.x_value,
+               'y_step_value_jgm', ya.y_value_step_jgm,
+               'y_step_value_krw', ya.y_value_step_krw
+           )
+    ) as graph
     from tr_graph trg
+    left join tr_graph_ya ya on trg.meetpunt_id=ya.meetpunt_id
     $$) into q;
 q := format(q, x, y, sid, tp);
 return query execute q;
@@ -412,6 +492,46 @@ end
 $ff$ language plpgsql;
 -- example: select * from chemtrend.trend_region(5.019, 52.325,517);
 -- example: select * from chemtrend.trend_region(5.113007176643064,52.02272937705282,333,0);
+
+
+-- function that returns trend data based on a given location
+-- drop function if exists chemtrend.trend(x decimal, y decimal, substance_id int);
+drop function if exists chemtrend.yearly_average(x decimal, y decimal, substance_id int, trend_period int);
+create or replace function chemtrend.yearly_average(x decimal, y decimal, substance_id int, trend_period int)
+    returns table (geojson json) as
+$ff$
+declare q text;
+declare sid text = substance_id;
+declare tp text = case trend_period when null then 0 else trend_period end;
+begin
+select ($$
+    with tr_base as (
+        select * from chemtrend.yearly_average
+    )
+    , tr_detail as (
+        select *
+        from tr_base
+        where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
+        and substance_id = '%3$s'
+        and trend_period = '%4$s'
+    )
+    , tr_graph as (
+        select location_code, substance_code, unit
+        , json_agg(x_value_step order by x_value_step) x_value
+        , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
+        , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
+        from tr_detail
+        group by location_code, substance_code, unit
+    )
+    select json_agg(trg.*) as graph
+    from tr_graph trg
+    $$) into q;
+q := format(q, x, y, sid, tp);
+return query execute q;
+end
+$ff$ language plpgsql;
+-- example: select * from chemtrend.yearly_average(5.113007176643064,52.02272937705282,333);
+-- example: select * from chemtrend.yearly_average(4.894452095031738,51.72019603080969, 971, 1);
 
 -- grant access
 GRANT ALL ON all tables in schema chemtrend TO waterkwaliteit_readonly;
