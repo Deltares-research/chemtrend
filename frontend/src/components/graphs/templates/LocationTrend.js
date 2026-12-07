@@ -139,7 +139,7 @@ function createLagerDanRapportagegrens (zippedMetingData, selectedColor, trendDa
 }
 
 function createNormLine (trendData, normType) {
-  return trendData[`${normType}_value`] !== undefined
+  return !_.isNil(trendData[`${normType}_value`]) && trendData.x_value.length >= 2
     ? {
         name: trendData[`${normType}_label`],
         data: zip(trendData.x_value, Array(trendData.x_value.length).fill(trendData[`${normType}_value`])),
