@@ -400,6 +400,11 @@ and waterbeheerdercode=max_waterbeheerdercode
 -- indexes tbv meetdata
 create index if not exists ix_metingen_meetpunt_parameter on public.metingen(trend, parameter_id, meetpunt_id);
 create index if not exists ix_trend_locatie_parameter on public.trend_locatie(parameter_id) include (trend_period, trend_conclusie, meetpunt_id);
+-- drop index public.ix_metingen_parameter;
+create index if not exists ix_metingen_parameter on public.metingen(parameter_id, compartiment_id, kwaliteitsoordeel_id, jaar, datum, tijd, meetpunt_id) include (waarden);
+create index if not exists ix_compartiment on public.compartiment(compartiment_code, compartiment_id);
+create index if not exists ix_kwaliteitsoordeeel on public.kwaliteitsoordeel(kwaliteitsoordeel_code, kwaliteitsoordeel_id) include (kwaliteitsoordeel_omschrijving);
+create index if not exists ix_parameter on public.parameter(parameter_code, parameter_id) include (parameter_groep, parameter_omschrijving);
 
 -- add index to locatie table
 create index if not exists ix_locatie_geom on public.locatie using gist(geometry);
