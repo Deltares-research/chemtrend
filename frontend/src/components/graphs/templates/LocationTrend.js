@@ -1,38 +1,10 @@
 import { visualizationComponents } from '@/utils/colors'
 import _ from 'lodash'
 
+const zip = (a1, a2) => a1.map((x, i) => [x, a2[i]])
+
 export function LocationTemplate (trendData, selectedColor) {
-  const zip = (a1, a2) => a1.map((x, i) => [x, a2[i]])
   const zippedMetingData = zip(trendData.x_value, trendData.y_value_meting)
-  const marklines = []
-  if (trendData.h1_value) {
-    marklines.push({
-      yAxis: trendData.h1_value,
-      name: trendData.h1_label,
-      label: {
-        formatter: params => params.data.name,
-        position: 'insideEndTop'
-      },
-      tooltip: {
-        show: true,
-        formatter: _ => `${trendData.h1_label_detail}: ${trendData.h1_value} ${trendData.unit}`
-      }
-    })
-  }
-  if (trendData.h2_value) {
-    marklines.push({
-      yAxis: trendData.h2_value,
-      name: trendData.h2_label,
-      label: {
-        formatter: params => params.data.name,
-        position: 'insideEndTop'
-      },
-      tooltip: {
-        show: true,
-        formatter: _ => `${trendData.h2_label_detail}: ${trendData.h2_value} ${trendData.unit}`
-      }
-    })
-  }
   const color = _.get(visualizationComponents[trendData.trend_direction], 'color', visualizationComponents.downwards.color)
 
   return {
@@ -108,16 +80,6 @@ export function LocationTemplate (trendData, selectedColor) {
           color: '#f8766d',
           borderColor: '#000000',
           borderWidth: 1
-        },
-        markLine: {
-          data: marklines,
-          emphasis: {
-            disabled: true
-          },
-          lineStyle: {
-            color: '#373737'
-          },
-          symbol: ['none', 'none']
         }
       },
       createLagerDanRapportagegrens(zippedMetingData, selectedColor, trendData),
@@ -145,7 +107,9 @@ export function LocationTemplate (trendData, selectedColor) {
             symbol: 'none',
             itemStyle: { color: 'transparent' }
           }
-        : {}
+        : {},
+      createNormLine(trendData, 'h1'), // JG
+      createNormLine(trendData, 'h2') // MAC
     ]
   }
 }
@@ -172,4 +136,30 @@ function createLagerDanRapportagegrens (zippedMetingData, selectedColor, trendDa
       return !trendData.point_filled[params.dataIndex] ? 4 : 0
     }
   }
+}
+
+function createNormLine (trendData, normType) {
+  return !_.isNil(trendData[`${normType}_value`]) && trendData.x_value.length >= 2
+    ? {
+        name: trendData[`${normType}_label`],
+        data: zip(trendData.x_value, Array(trendData.x_value.length).fill(trendData[`${normType}_value`])),
+        type: 'line',
+        endLabel: {
+          show: false
+        },
+        emphasis: {
+          endLabel: {
+            show: true, // Show label on hover only
+            formatter: `${trendData[`${normType}_label_detail`]}: ${trendData[`${normType}_value`]} ${trendData.unit}`,
+            position: 'middle'
+          }
+        },
+        symbol: 'none',
+        lineStyle: {
+          color: 'black',
+          type: 'dashed'
+        },
+        itemStyle: { color: 'transparent' }
+      }
+    : {}
 }
