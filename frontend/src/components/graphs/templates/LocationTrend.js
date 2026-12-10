@@ -3,9 +3,30 @@ import _ from 'lodash'
 
 const zip = (a1, a2) => a1.map((x, i) => [x, a2[i]])
 
+const YEARLY_JGM = {
+  name: 'Jaargemiddelde',
+  yKey: 'y_step_value_jgm',
+  color: '#0d7377',
+  lineType: 'solid'
+}
+
+const YEARLY_KRW = {
+  name: 'KRW-jaargemiddelde',
+  yKey: 'y_step_value_krw',
+  color: '#5b7c99',
+  lineType: 'dashed'
+}
+
 export function LocationTemplate (trendData, selectedColor) {
   const zippedMetingData = zip(trendData.x_value, trendData.y_value_meting)
   const color = _.get(visualizationComponents[trendData.trend_direction], 'color', visualizationComponents.downwards.color)
+  const yearlySeries = [
+    createYearlyAverageSeries(trendData, YEARLY_JGM),
+    createYearlyAverageSeries(trendData, YEARLY_KRW)
+  ].filter(Boolean)
+  const legendSelected = Object.fromEntries(
+    yearlySeries.map(series => [series.name, false])
+  )
 
   return {
     title: {
@@ -47,7 +68,8 @@ export function LocationTemplate (trendData, selectedColor) {
       lineStyle: {
         symbol: 'none'
       },
-      itemWidth: 70
+      itemWidth: 70,
+      selected: legendSelected
     },
     xAxis: {
       type: 'time',
@@ -94,7 +116,7 @@ export function LocationTemplate (trendData, selectedColor) {
             symbol: 'none',
             itemStyle: { color: 'transparent' }
           }
-        : {},
+        : null,
       trendData.trend_direction !== 'notrend'
         ? {
             name: 'Theil Sen',
@@ -107,10 +129,49 @@ export function LocationTemplate (trendData, selectedColor) {
             symbol: 'none',
             itemStyle: { color: 'transparent' }
           }
-        : {},
+        : null,
       createNormLine(trendData, 'h1'), // JG
-      createNormLine(trendData, 'h2') // MAC
-    ]
+      createNormLine(trendData, 'h2'), // MAC
+      ...yearlySeries
+    ].filter(series => series && series.type)
+  }
+}
+
+function buildYearlyStepPoints (years, values) {
+  if (!years || !values || years.length === 0) {
+    return null
+  }
+  if (values.every(value => value === null || value === undefined)) {
+    return null
+  }
+
+  const points = []
+  years.forEach((year, index) => {
+    const value = values[index]
+    if (value === null || value === undefined) {
+      return
+    }
+    points.push([`${year}-01-01`, value], [`${year + 1}-01-01`, value])
+  })
+  return points.length ? points : null
+}
+
+function createYearlyAverageSeries (trendData, config) {
+  const points = buildYearlyStepPoints(trendData.x_step_value, trendData[config.yKey])
+  if (!points) {
+    return null
+  }
+  return {
+    name: config.name,
+    type: 'line',
+    data: points,
+    symbol: 'none',
+    tooltip: { show: false },
+    lineStyle: {
+      color: config.color,
+      type: config.lineType
+    },
+    itemStyle: { color: 'transparent' }
   }
 }
 
@@ -161,5 +222,5 @@ function createNormLine (trendData, normType) {
         },
         itemStyle: { color: 'transparent' }
       }
-    : {}
+    : null
 }
