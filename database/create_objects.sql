@@ -77,6 +77,7 @@ select tr.meetpunt_id,l.location_code
      , 'notrend' as trend_direction
      , tp.id as trend_period
      , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit -- TO DO: check occurence of other units
+     , tr.hoedanigheid_id
 -- select *
 from (
          -- all measurement data without trends for the combination location&parameter
@@ -206,6 +207,7 @@ from (
     end as trend_direction
     , trend_period
     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit
+    , h.hoedanigheid_id
     -- select *
     from (select * from public.trend_locatie) tr
     join chemtrend.substance s on s.substance_id=tr.parameter_id
@@ -322,6 +324,7 @@ from (
     , ya.krw_gemiddelde::numeric as y_value_step_krw
     , tp.id as trend_period
     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit
+    , ya.hoedanigheid_id
     -- select *
     from (
         select jgm.*
@@ -407,14 +410,14 @@ select ($$
         and trend_period = '%4$s'
     )
     , tr_graph as (
-        select title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
+        select title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id, hoedanigheid_id
         , json_agg(x_value order by x_value) x_value
         , json_agg(y_value_meting order by x_value) y_value_meting
         , json_agg(y_value_lowess order by x_value) y_value_lowess
         , json_agg(y_value_theil_sen order by x_value) y_value_theil_sen
         , json_agg(point_filled order by x_value) point_filled
         from tr_detail
-        group by title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
+        group by title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id, hoedanigheid_id
     )
     , tr_detail_ya as (
         select *
@@ -424,12 +427,12 @@ select ($$
         and trend_period = '%4$s'
     )
     , tr_graph_ya as (
-        select location_code, substance_code, unit, meetpunt_id
+        select location_code, substance_code, unit, meetpunt_id, hoedanigheid_id
         , json_agg(x_value_step order by x_value_step) x_value
         , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
         , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
         from tr_detail_ya
-        group by location_code, substance_code, unit, meetpunt_id
+        group by location_code, substance_code, unit, meetpunt_id, hoedanigheid_id
     )
     select json_agg(
         to_jsonb(trg)
@@ -440,7 +443,7 @@ select ($$
            )
     ) as graph
     from tr_graph trg
-    left join tr_graph_ya ya on trg.meetpunt_id=ya.meetpunt_id
+    left join tr_graph_ya ya on trg.meetpunt_id=ya.meetpunt_id and trg.hoedanigheid_id=ya.hoedanigheid_id
     $$) into q;
 q := format(q, x, y, sid, tp);
 return query execute q;
@@ -508,20 +511,33 @@ select ($$
     with tr_base as (
         select * from chemtrend.yearly_average
     )
-    , tr_detail as (
-        select *
-        from tr_base
+    , trend_data as (
+        select * from chemtrend.trend
+        union all
+        select * from chemtrend.measurement
+    )
+    , hoed as (
+        select distinct hoedanigheid_id
+        from trend_data
         where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
         and substance_id = '%3$s'
         and trend_period = '%4$s'
     )
+    , tr_detail as (
+        select tb.*
+        from tr_base tb
+        where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
+        and substance_id = '%3$s'
+        and trend_period = '%4$s'
+        and hoedanigheid_id in (select hoedanigheid_id from hoed)
+    )
     , tr_graph as (
-        select location_code, substance_code, unit
+        select location_code, substance_code, unit, hoedanigheid_id
         , json_agg(x_value_step order by x_value_step) x_value
         , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
         , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
         from tr_detail
-        group by location_code, substance_code, unit
+        group by location_code, substance_code, unit, hoedanigheid_id
     )
     select json_agg(trg.*) as graph
     from tr_graph trg
