@@ -397,9 +397,69 @@ and normgroepid=min_normgroep_id
 and waterbeheerdercode=max_waterbeheerdercode
 ;
 
+drop table if exists public.bijzondere_norm;
+create table if not exists public.bijzondere_norm (
+    meetpunt_id int
+    , jaar int
+    , jgm numeric
+    , mac numeric
+    , parameter_id int
+);
+
+-- view met bijzondere normen (vooralsnog alleen voor NH4)
+drop view if exists public.bijzondere_norm_view;
+create or replace view public.bijzondere_norm_view as
+with met as (
+        select m.meting_id, m.meetpunt_id, m.jaar, m.datum, m.tijd, m.waarden, p.parameter_id, p.parameter_code
+        , max(jaar) over (partition by meetpunt_id) as max_jaar
+        from public.metingen m
+        join public.parameter p on m.parameter_id = p.parameter_id
+        join public.kwaliteitsoordeel k on m.kwaliteitsoordeel_id = k.kwaliteitsoordeel_id
+        join public.compartiment c on m.compartiment_id=c.compartiment_id
+        where jaar > 2020
+        and c.compartiment_code='OW'
+        and (kwaliteitsoordeel_code::int <= 50 or kwaliteitsoordeel_code::int=91)
+        and parameter_code in ('T','pH')
+)
+, met_recent as (
+    select distinct on (m.meetpunt_id, m.datum, m.tijd, m.parameter_id) m.*
+    from met m
+    where jaar=max_jaar
+    order by m.meetpunt_id, m.datum, m.tijd, m.parameter_id, m.meting_id
+    )
+, met_agg as (
+    select meetpunt_id, jaar, datum, tijd
+    ,max(waarden)   FILTER (WHERE parameter_code='T')  as t_waarde
+    ,max(waarden)   FILTER (WHERE parameter_code='pH') as ph_waarde
+    FROM met_recent
+    GROUP BY meetpunt_id, jaar, datum, tijd
+    having count(*) filter (where parameter_code='T') > 0       -- zowel T als pH vereist
+    and count(*) filter (where parameter_code='pH') > 0
+    )
+, calc as (
+    select meetpunt_id, jaar
+    -- pka = 0,09018 + (2729,92 / (273,2 + T))
+    -- norm ammonium = richtgetal x ( 10(pka – pH) + 1)
+    --     richtgetal = “standaardwaarde NH3 in de Rijn” in mg/l
+    -- • voor de JGM is het richtgetal: 0,0041 mg/l
+    -- • voor de MAX is het richtgetal: 0,0082 mg/l
+    , round(avg((0.0041 * (10^(0.09018 + (2729.92 / (273.2 + t_waarde)) - ph_waarde) + 1)))::numeric,4) jgm -- voor NH4
+    from met_agg
+    group by meetpunt_id, jaar
+)
+select *
+, jgm*2 as mac  --=2x de JGM-norm, omdat het richtgetal ook 2x zo hoog is.
+, (select parameter_id from public.parameter where parameter_code='NH4') as parameter_id
+from calc
+;
+
 -- indexes tbv meetdata
 create index if not exists ix_metingen_meetpunt_parameter on public.metingen(trend, parameter_id, meetpunt_id);
 create index if not exists ix_trend_locatie_parameter on public.trend_locatie(parameter_id) include (trend_period, trend_conclusie, meetpunt_id);
+create index if not exists ix_metingen_parameter on public.metingen(jaar, parameter_id, compartiment_id, kwaliteitsoordeel_id, datum, tijd, meetpunt_id) include (waarden);
+create index if not exists ix_compartiment on public.compartiment(compartiment_code, compartiment_id);
+create index if not exists ix_kwaliteitsoordeeel on public.kwaliteitsoordeel(kwaliteitsoordeel_code, kwaliteitsoordeel_id) include (kwaliteitsoordeel_omschrijving);
+create index if not exists ix_parameter on public.parameter(parameter_code, parameter_id) include (parameter_groep, parameter_omschrijving);
 
 -- add index to locatie table
 create index if not exists ix_locatie_geom on public.locatie using gist(geometry);
@@ -412,6 +472,11 @@ create index if not exists ix_regio on public.regio(regio_type_id,regio_id, regi
 create index if not exists ix_trend_locatie on public.trend_locatie(meetpunt_id, parameter_id, eenheid_id, hoedanigheid_id, compartiment_id, kwaliteitsoordeel_id);
 create index if not exists ix_trend_regio on public.trend_regio(regio_id, parameter_id, eenheid_id, hoedanigheid_id, compartiment_id);
 create index if not exists ix_krw_toetsresultaten on public.krw_toetsresultaten(meetjaar, krw_monitoringslocatie_id, parameter_id, rapportagejaar, normgroepid, waterbeheerdercode, grootheidcode, hoedanigheidcode) include (numeriekewaarde);
+
+-- vul tabel met bijzondere normen (tbv performance)
+truncate table public.bijzondere_norm;
+insert into public.bijzondere_norm
+select * from public.bijzondere_norm_view;
 
 -- grant access
 GRANT USAGE ON SCHEMA public TO waterkwaliteit_readonly;
