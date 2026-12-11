@@ -54,30 +54,30 @@ where st_isempty(l.geometry)=false
 -- create view with raw measurement data
 drop view if exists chemtrend.measurement cascade;
 create or replace view chemtrend.measurement as
-select tr.meetpunt_id,l.location_code
-     , s.substance_id, s.substance_code, s.substance_description
-     , 'meting' as category
-     , s.substance_description || ' ' || l.location_code as title
-     , 'Metingen zonder trend' as subtitle_1
-     , '' as subtitle_2
-     , 'datum' as x_label
-     , s.substance_code || ' [' || e.eenheid_code || ' ' || h.hoedanigheid_code || ']' as y_label -- TO DO: check occurence of multiple hoedanigheid (& compartiment?)
-     , tr.datum x_value -- NB dit is een datum, niet het aantal dagen, ja een datum object onder de motorkap het aantal dagen sinds 1970-01-01
-     , case when tr.limietsymbool is null then true else false end as point_filled -- TO DO: check how to derive rapportagegrens from the raw data
-     , tr.waarden as y_value_meting
-     , null::decimal as y_value_lowess
-     , null::decimal y_value_theil_sen
-     , np1.norm_type as h1_label
-     , np1.norm as h1_label_detail
-     , np1.waarde::numeric as h1_value
-     , np2.norm_type as h2_label
-     , np2.norm as h2_label_detail
-     , np2.waarde::numeric as h2_value
-     , null as color
-     , 'notrend' as trend_direction
-     , tp.id as trend_period
-     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit -- TO DO: check occurence of other units
-     , tr.hoedanigheid_id
+select tr.meetpunt_id, l.location_code
+    , s.substance_id, s.substance_code, s.substance_description
+    , 'meting' as category
+    , s.substance_description || ' ' || l.location_code as title
+    , 'Metingen zonder trend' as subtitle_1
+    , '' as subtitle_2
+    , 'datum' as x_label
+    , s.substance_code || ' [' || e.eenheid_code || ' ' || h.hoedanigheid_code || ']' as y_label -- TO DO: check occurence of multiple hoedanigheid (& compartiment?)
+    , tr.datum x_value -- NB dit is een datum, niet het aantal dagen, ja een datum object onder de motorkap het aantal dagen sinds 1970-01-01
+    , case when tr.limietsymbool is null then true else false end as point_filled -- TO DO: check how to derive rapportagegrens from the raw data
+    , tr.waarden as y_value_meting
+    , null::decimal as y_value_lowess
+    , null::decimal y_value_theil_sen
+    , case when bn.jgm is not null then 'JGM (bijzonder)' else np1.norm_type end as h1_label
+    , case when bn.jgm is not null then 'Referentienorm JGM (berekend)' else np1.norm end as h1_label_detail
+    , coalesce(bn.jgm::numeric, np1.waarde::numeric) as h1_value
+    , case when bn.mac is not null then 'MAC (bijzonder)' else np2.norm_type end as h2_label
+    , case when bn.mac is not null then 'Referentienorm MAC (berekend)' else np2.norm end as h2_label_detail
+    , coalesce(bn.mac::numeric, np2.waarde::numeric) as h2_value
+    , null as color
+    , 'notrend' as trend_direction
+    , tp.id as trend_period
+    , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit -- TO DO: check occurence of other units
+    , tr.hoedanigheid_id
 -- select *
 from (
          -- all measurement data without trends for the combination location&parameter
@@ -98,6 +98,7 @@ left join public.norm_parameter np1 on np1.parameter_id=s.substance_id and np1.n
 left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
     and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
     and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+left join public.bijzondere_norm bn on tr.meetpunt_id=bn.meetpunt_id and tr.parameter_id=bn.parameter_id
 where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ;
 
@@ -188,12 +189,12 @@ from (
     , tr.waarde_meting as y_value_meting
     , tr.lowline_y as y_value_lowess
     , tr.ats_y y_value_theil_sen
-     , np1.norm_type as h1_label
-     , np1.norm as h1_label_detail
-     , np1.waarde::numeric as h1_value
-     , np2.norm_type as h2_label
-     , np2.norm as h2_label_detail
-     , np2.waarde::numeric as h2_value
+    , case when bn.jgm is not null then 'JGM (bijzonder)' else np1.norm_type end as h1_label
+    , case when bn.jgm is not null then 'Referentienorm JGM (berekend)' else np1.norm end as h1_label_detail
+    , coalesce(bn.jgm::numeric, np1.waarde::numeric) as h1_value
+    , case when bn.mac is not null then 'MAC (bijzonder)' else np2.norm_type end as h2_label
+    , case when bn.mac is not null then 'Referentienorm MAC (berekend)' else np2.norm end as h2_label_detail
+    , coalesce(bn.mac::numeric, np2.waarde::numeric) as h2_value
     , case tr.trend_conclusie
         when 1 then 'red'
         when 0 then 'grey'
@@ -221,6 +222,7 @@ from (
     left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
         and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
         and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+    left join public.bijzondere_norm bn on tr.meetpunt_id=bn.meetpunt_id and tr.parameter_id=bn.parameter_id
     where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ) x
 ;
