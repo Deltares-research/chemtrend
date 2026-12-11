@@ -406,20 +406,21 @@ create table if not exists public.bijzondere_norm (
     , parameter_id int
 );
 
--- view met bijzondere normen (vooralsnog alleen voor NH4)
+-- view met bijzondere normen: ammonium, cadmium
 drop view if exists public.bijzondere_norm_view;
 create or replace view public.bijzondere_norm_view as
 with met as (
-        select m.meting_id, m.meetpunt_id, m.jaar, m.datum, m.tijd, m.waarden, p.parameter_id, p.parameter_code
+        select m.meting_id, m.meetpunt_id, m.jaar, m.datum, m.tijd, m.waarden, p.parameter_id, p.parameter_code, e.eenheid_code
         , max(jaar) over (partition by meetpunt_id) as max_jaar
         from public.metingen m
         join public.parameter p on m.parameter_id = p.parameter_id
         join public.kwaliteitsoordeel k on m.kwaliteitsoordeel_id = k.kwaliteitsoordeel_id
         join public.compartiment c on m.compartiment_id=c.compartiment_id
+        join public.eenheid e on m.eenheid_id=e.eenheid_id
         where jaar > 2020
         and c.compartiment_code='OW'
         and (kwaliteitsoordeel_code::int <= 50 or kwaliteitsoordeel_code::int=91)
-        and parameter_code in ('T','pH')
+        and parameter_code in ('T','pH','HH','CaCO3')
 )
 , met_recent as (
     select distinct on (m.meetpunt_id, m.datum, m.tijd, m.parameter_id) m.*
@@ -427,16 +428,57 @@ with met as (
     where jaar=max_jaar
     order by m.meetpunt_id, m.datum, m.tijd, m.parameter_id, m.meting_id
     )
-, met_agg as (
+, loc_krwtype as (
+    select loc.meetpunt_id, max(kwt.groep) as groep
+    from public.krw_watertype kwt
+    join public."KRW_waterlichaam" kwl on kwl."waterlichaam_KRWtype_code"=kwt.code
+    join public.locatie loc on st_intersects(kwl.geometry, loc.geometry)
+    group by loc.meetpunt_id
+)
+, hh_agg as (
+    -- gemiddelde HH per jaar/meetpunt
+    -- omrekenen eenheid hh/caco3:
+    -- mg/L = mmol/L × 100,09       --mmol/l
+    -- mg/L = °dH × 17,848          --oD
+    select meetpunt_id, jaar
+    , avg(case eenheid_code when 'mmol/l' then waarden * 100.09
+                        when 'oD' then waarden * 17.848
+                        when 'mg/l' then waarden
+                        end) as hh_waarde
+    from met_recent
+    where  parameter_code in ('HH','CaCO3')
+    group by meetpunt_id, jaar
+)
+, cadmium as (
+    select ha.meetpunt_id, jaar
+    -- bepaal norm en hoog op met (nat.) achtergrondwaarde cadmium
+    , case  when lkt.groep='zout' and hh_waarde < 40 then 0.2
+            when lkt.groep='zout' then null::numeric
+            when hh_waarde < 50 then 0.08
+            when hh_waarde >=50 and hh_waarde < 100 then 0.09
+            when hh_waarde >=100 and hh_waarde < 200 then 0.15
+            when hh_waarde >= 200 then 0.25
+            end +0.08 as jgm
+    , case  when hh_waarde < 50 then 0.45
+            when hh_waarde >=50 and hh_waarde < 100 then 0.60
+            when hh_waarde >=100 and hh_waarde < 200 then 0.90
+            when hh_waarde >= 200 then 1.50
+            end +0.08 as mac
+    , (select parameter_id from public.parameter where parameter_code='Cd') as parameter_id
+    from hh_agg ha
+    left join loc_krwtype lkt on lkt.meetpunt_id=ha.meetpunt_id
+)
+, ph_t_combi as (
     select meetpunt_id, jaar, datum, tijd
     ,max(waarden)   FILTER (WHERE parameter_code='T')  as t_waarde
     ,max(waarden)   FILTER (WHERE parameter_code='pH') as ph_waarde
     FROM met_recent
+    where parameter_code in ('T','pH')
     GROUP BY meetpunt_id, jaar, datum, tijd
     having count(*) filter (where parameter_code='T') > 0       -- zowel T als pH vereist
     and count(*) filter (where parameter_code='pH') > 0
     )
-, calc as (
+, ammonium_calc as (
     select meetpunt_id, jaar
     -- pka = 0,09018 + (2729,92 / (273,2 + T))
     -- norm ammonium = richtgetal x ( 10(pka – pH) + 1)
@@ -444,13 +486,18 @@ with met as (
     -- • voor de JGM is het richtgetal: 0,0041 mg/l
     -- • voor de MAX is het richtgetal: 0,0082 mg/l
     , round(avg((0.0041 * (10^(0.09018 + (2729.92 / (273.2 + t_waarde)) - ph_waarde) + 1)))::numeric,4) jgm -- voor NH4
-    from met_agg
+    from ph_t_combi
     group by meetpunt_id, jaar
 )
-select *
-, jgm*2 as mac  --=2x de JGM-norm, omdat het richtgetal ook 2x zo hoog is.
-, (select parameter_id from public.parameter where parameter_code='NH4') as parameter_id
-from calc
+, ammonium as (
+    select *
+    , jgm*2 as mac  --=2x de JGM-norm, omdat het richtgetal ook 2x zo hoog is.
+    , (select parameter_id from public.parameter where parameter_code='NH4') as parameter_id
+    from ammonium_calc
+)
+select * from ammonium
+union all
+select * from cadmium
 ;
 
 -- indexes tbv meetdata
