@@ -3,29 +3,19 @@ import _ from 'lodash'
 
 const zip = (a1, a2) => a1.map((x, i) => [x, a2[i]])
 
-const YEARLY_JGM = {
-  name: 'Jaargemiddelde',
-  yKey: 'y_step_value_jgm',
-  color: '#0d7377',
-  lineType: 'solid'
-}
+const YEARLY_SERIES = [
+  { name: 'Jaargemiddelde', yKey: 'y_step_value_jgm', color: '#0d7377', lineType: 'solid' },
+  { name: 'KRW-jaargemiddelde', yKey: 'y_step_value_krw', color: '#5b7c99', lineType: 'dashed' }
+]
 
-const YEARLY_KRW = {
-  name: 'KRW-jaargemiddelde',
-  yKey: 'y_step_value_krw',
-  color: '#5b7c99',
-  lineType: 'dashed'
-}
-
-export function LocationTemplate (trendData, selectedColor) {
+export function LocationTemplate (trendData, selectedColor, showYearlyAverage = false) {
   const zippedMetingData = zip(trendData.x_value, trendData.y_value_meting)
   const color = _.get(visualizationComponents[trendData.trend_direction], 'color', visualizationComponents.downwards.color)
-  const yearlySeries = [
-    createYearlyAverageSeries(trendData, YEARLY_JGM),
-    createYearlyAverageSeries(trendData, YEARLY_KRW)
-  ].filter(Boolean)
+  const yearlySeries = YEARLY_SERIES
+    .map(config => createYearlyAverageSeries(trendData, config))
+    .filter(Boolean)
   const legendSelected = Object.fromEntries(
-    yearlySeries.map(series => [series.name, false])
+    yearlySeries.map(series => [series.name, showYearlyAverage])
   )
 
   return {
@@ -137,18 +127,16 @@ export function LocationTemplate (trendData, selectedColor) {
   }
 }
 
+// One horizontal segment per year: [year-01-01, value] → [year+1-01-01, value]. Null years are skipped (gap).
 function buildYearlyStepPoints (years, values) {
-  if (!years || !values || years.length === 0) {
-    return null
-  }
-  if (values.every(value => value === null || value === undefined)) {
+  if (!years?.length || !values?.length) {
     return null
   }
 
   const points = []
   years.forEach((year, index) => {
     const value = values[index]
-    if (value === null || value === undefined) {
+    if (value == null) {
       return
     }
     points.push([`${year}-01-01`, value], [`${year + 1}-01-01`, value])
@@ -177,7 +165,7 @@ function createYearlyAverageSeries (trendData, config) {
 
 function createLagerDanRapportagegrens (zippedMetingData, selectedColor, trendData) {
   if (trendData.point_filled === undefined || trendData.point_filled.filter(filled => !filled).length === 0) {
-    return undefined
+    return null
   }
   return {
     name: 'Lager dan rapportagegrens',
