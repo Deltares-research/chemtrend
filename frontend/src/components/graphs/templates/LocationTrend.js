@@ -3,9 +3,20 @@ import _ from 'lodash'
 
 const zip = (a1, a2) => a1.map((x, i) => [x, a2[i]])
 
-export function LocationTemplate (trendData, selectedColor) {
+const YEARLY_SERIES = [
+  { name: 'Jaargemiddelde', yKey: 'y_step_value_jgm', color: '#0d7377', lineType: 'solid' },
+  { name: 'KRW-jaargemiddelde', yKey: 'y_step_value_krw', color: '#5b7c99', lineType: 'dashed' }
+]
+
+export function LocationTemplate (trendData, selectedColor, showYearlyAverage = false) {
   const zippedMetingData = zip(trendData.x_value, trendData.y_value_meting)
   const color = _.get(visualizationComponents[trendData.trend_direction], 'color', visualizationComponents.downwards.color)
+  const yearlySeries = YEARLY_SERIES
+    .map(config => createYearlyAverageSeries(trendData, config))
+    .filter(Boolean)
+  const legendSelected = Object.fromEntries(
+    yearlySeries.map(series => [series.name, showYearlyAverage])
+  )
 
   return {
     title: {
@@ -47,7 +58,8 @@ export function LocationTemplate (trendData, selectedColor) {
       lineStyle: {
         symbol: 'none'
       },
-      itemWidth: 70
+      itemWidth: 70,
+      selected: legendSelected
     },
     xAxis: {
       type: 'time',
@@ -94,7 +106,7 @@ export function LocationTemplate (trendData, selectedColor) {
             symbol: 'none',
             itemStyle: { color: 'transparent' }
           }
-        : {},
+        : null,
       trendData.trend_direction !== 'notrend'
         ? {
             name: 'Theil Sen',
@@ -107,16 +119,53 @@ export function LocationTemplate (trendData, selectedColor) {
             symbol: 'none',
             itemStyle: { color: 'transparent' }
           }
-        : {},
+        : null,
       createNormLine(trendData, 'h1'), // JG
-      createNormLine(trendData, 'h2') // MAC
-    ]
+      createNormLine(trendData, 'h2'), // MAC
+      ...yearlySeries
+    ].filter(series => series && series.type)
+  }
+}
+
+// One horizontal segment per year: [year-01-01, value] → [year+1-01-01, value]. Null years are skipped (gap).
+function buildYearlyStepPoints (years, values) {
+  if (!years?.length || !values?.length) {
+    return null
+  }
+
+  const points = []
+  years.forEach((year, index) => {
+    const value = values[index]
+    if (value == null) {
+      return
+    }
+    points.push([`${year}-01-01`, value], [`${year + 1}-01-01`, value])
+  })
+  return points.length ? points : null
+}
+
+function createYearlyAverageSeries (trendData, config) {
+  const points = buildYearlyStepPoints(trendData.x_step_value, trendData[config.yKey])
+  if (!points) {
+    return null
+  }
+  return {
+    name: config.name,
+    type: 'line',
+    data: points,
+    symbol: 'none',
+    tooltip: { show: false },
+    lineStyle: {
+      color: config.color,
+      type: config.lineType
+    },
+    itemStyle: { color: 'transparent' }
   }
 }
 
 function createLagerDanRapportagegrens (zippedMetingData, selectedColor, trendData) {
   if (trendData.point_filled === undefined || trendData.point_filled.filter(filled => !filled).length === 0) {
-    return undefined
+    return null
   }
   return {
     name: 'Lager dan rapportagegrens',
@@ -161,5 +210,5 @@ function createNormLine (trendData, normType) {
         },
         itemStyle: { color: 'transparent' }
       }
-    : {}
+    : null
 }

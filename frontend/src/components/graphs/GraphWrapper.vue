@@ -51,7 +51,11 @@ export default {
     ...mapGetters(['regions', 'selectedColor']),
     chartOptions () {
       if (this.graphType === 'locations') {
-        return LocationTemplate(this.trend, this.selectedColor)
+        return LocationTemplate(
+          this.trend,
+          this.selectedColor,
+          this.$route.query.showYearlyAverage === 'true'
+        )
       }
       const region = this.regions.find(region => region.name === this.trend.region_type)
       const titleColor = _.get(region, 'color', 'black')
