@@ -95,6 +95,10 @@ export default {
               text: 'Trendlijnen voor gekozen trendperiode: Lowess methode (doorgetrokken lijn) en Theil Sen methode (gestippelde lijn). Als er onvoldoende metingen zijn om een trend te berekenen (de locatiepunten zijn grijze cirkels op de kaart), dan zijn die twee lijnen niet beschikbaar.',
               imageName: 'trendlines'
             },
+            {
+              text: 'Normlijnen (horizontale stippellijnen) voor referentiewaarden. Deze normen zijn afkomstig van RIVM. Normlijnen zijn weggelaten wanneer sprake kan zijn van uitzonderingen waarbij meer parameters (zoals pH, saliniteit) tot een afwijkende norn kunnen leiden.',
+              imageName: 'normlines'
+            },
             { text: 'Lijnen zijn aan/uit te zetten door er op te klikken.' },
             { text: 'Waarde zichtbaar door over een meetpunt te bewegen.' }
           ]
