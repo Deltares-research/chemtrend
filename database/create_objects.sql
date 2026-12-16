@@ -54,29 +54,30 @@ where st_isempty(l.geometry)=false
 -- create view with raw measurement data
 drop view if exists chemtrend.measurement cascade;
 create or replace view chemtrend.measurement as
-select tr.meetpunt_id,l.location_code
-     , s.substance_id, s.substance_code, s.substance_description
-     , 'meting' as category
-     , s.substance_description || ' ' || l.location_code as title
-     , 'Metingen zonder trend' as subtitle_1
-     , '' as subtitle_2
-     , 'datum' as x_label
-     , s.substance_code || ' [' || e.eenheid_code || ' ' || h.hoedanigheid_code || ']' as y_label -- TO DO: check occurence of multiple hoedanigheid (& compartiment?)
-     , tr.datum x_value -- NB dit is een datum, niet het aantal dagen, ja een datum object onder de motorkap het aantal dagen sinds 1970-01-01
-     , case when tr.limietsymbool is null then true else false end as point_filled -- TO DO: check how to derive rapportagegrens from the raw data
-     , tr.waarden as y_value_meting
-     , null::decimal as y_value_lowess
-     , null::decimal y_value_theil_sen
-     , np1.norm_type as h1_label
-     , np1.norm as h1_label_detail
-     , np1.waarde::numeric as h1_value
-     , np2.norm_type as h2_label
-     , np2.norm as h2_label_detail
-     , np2.waarde::numeric as h2_value
-     , null as color
-     , 'notrend' as trend_direction
-     , tp.id as trend_period
-     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit -- TO DO: check occurence of other units
+select tr.meetpunt_id, l.location_code
+    , s.substance_id, s.substance_code, s.substance_description
+    , 'meting' as category
+    , s.substance_description || ' ' || l.location_code as title
+    , 'Metingen zonder trend' as subtitle_1
+    , '' as subtitle_2
+    , 'datum' as x_label
+    , s.substance_code || ' [' || e.eenheid_code || ' ' || h.hoedanigheid_code || ']' as y_label -- TO DO: check occurence of multiple hoedanigheid (& compartiment?)
+    , tr.datum x_value -- NB dit is een datum, niet het aantal dagen, ja een datum object onder de motorkap het aantal dagen sinds 1970-01-01
+    , case when tr.limietsymbool is null then true else false end as point_filled -- TO DO: check how to derive rapportagegrens from the raw data
+    , tr.waarden as y_value_meting
+    , null::decimal as y_value_lowess
+    , null::decimal y_value_theil_sen
+    , case when bn.jgm is not null then 'JGM (bijzonder)' else np1.norm_type end as h1_label
+    , case when bn.jgm is not null then 'Referentienorm JGM (berekend)' else np1.norm end as h1_label_detail
+    , coalesce(bn.jgm::numeric, np1.waarde::numeric) as h1_value
+    , case when bn.mac is not null then 'MAC (bijzonder)' else np2.norm_type end as h2_label
+    , case when bn.mac is not null then 'Referentienorm MAC (berekend)' else np2.norm end as h2_label_detail
+    , coalesce(bn.mac::numeric, np2.waarde::numeric) as h2_value
+    , null as color
+    , 'notrend' as trend_direction
+    , tp.id as trend_period
+    , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit -- TO DO: check occurence of other units
+    , tr.hoedanigheid_id
 -- select *
 from (
          -- all measurement data without trends for the combination location&parameter
@@ -97,6 +98,7 @@ left join public.norm_parameter np1 on np1.parameter_id=s.substance_id and np1.n
 left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
     and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
     and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+left join public.bijzondere_norm bn on tr.meetpunt_id=bn.meetpunt_id and tr.parameter_id=bn.parameter_id
 where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ;
 
@@ -187,12 +189,12 @@ from (
     , tr.waarde_meting as y_value_meting
     , tr.lowline_y as y_value_lowess
     , tr.ats_y y_value_theil_sen
-     , np1.norm_type as h1_label
-     , np1.norm as h1_label_detail
-     , np1.waarde::numeric as h1_value
-     , np2.norm_type as h2_label
-     , np2.norm as h2_label_detail
-     , np2.waarde::numeric as h2_value
+    , case when bn.jgm is not null then 'JGM (bijzonder)' else np1.norm_type end as h1_label
+    , case when bn.jgm is not null then 'Referentienorm JGM (berekend)' else np1.norm end as h1_label_detail
+    , coalesce(bn.jgm::numeric, np1.waarde::numeric) as h1_value
+    , case when bn.mac is not null then 'MAC (bijzonder)' else np2.norm_type end as h2_label
+    , case when bn.mac is not null then 'Referentienorm MAC (berekend)' else np2.norm end as h2_label_detail
+    , coalesce(bn.mac::numeric, np2.waarde::numeric) as h2_value
     , case tr.trend_conclusie
         when 1 then 'red'
         when 0 then 'grey'
@@ -206,6 +208,7 @@ from (
     end as trend_direction
     , trend_period
     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit
+    , h.hoedanigheid_id
     -- select *
     from (select * from public.trend_locatie) tr
     join chemtrend.substance s on s.substance_id=tr.parameter_id
@@ -219,6 +222,7 @@ from (
     left join public.norm_parameter np2 on np2.parameter_id=s.substance_id and np2.norm_volgorde=1 and np2.zout=l.zout
         and np2.norm_type='MAC-MKN' and np2.eenheid_id=e.eenheid_id
         and np2.bijzondere_norm=false and NOT (l.krw_watertype = any(np2.verberg_mac_voor_krwtype))
+    left join public.bijzondere_norm bn on tr.meetpunt_id=bn.meetpunt_id and tr.parameter_id=bn.parameter_id
     where (k.kwaliteitsoordeel_code::int <= 50 or k.kwaliteitsoordeel_code::int=91)
 ) x
 ;
@@ -322,6 +326,7 @@ from (
     , ya.krw_gemiddelde::numeric as y_value_step_krw
     , tp.id as trend_period
     , replace(e.eenheid_code, 'ug/l', 'μg/l') as unit
+    , ya.hoedanigheid_id
     -- select *
     from (
         select jgm.*
@@ -407,14 +412,14 @@ select ($$
         and trend_period = '%4$s'
     )
     , tr_graph as (
-        select title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
+        select title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id, hoedanigheid_id
         , json_agg(x_value order by x_value) x_value
         , json_agg(y_value_meting order by x_value) y_value_meting
         , json_agg(y_value_lowess order by x_value) y_value_lowess
         , json_agg(y_value_theil_sen order by x_value) y_value_theil_sen
         , json_agg(point_filled order by x_value) point_filled
         from tr_detail
-        group by title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id
+        group by title, subtitle_1, subtitle_2, h1_label, h1_label_detail, h1_value, h2_label, h2_label_detail, h2_value, color, trend_direction, unit, meetpunt_id, hoedanigheid_id
     )
     , tr_detail_ya as (
         select *
@@ -424,12 +429,12 @@ select ($$
         and trend_period = '%4$s'
     )
     , tr_graph_ya as (
-        select location_code, substance_code, unit, meetpunt_id
+        select location_code, substance_code, unit, meetpunt_id, hoedanigheid_id
         , json_agg(x_value_step order by x_value_step) x_value
         , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
         , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
         from tr_detail_ya
-        group by location_code, substance_code, unit, meetpunt_id
+        group by location_code, substance_code, unit, meetpunt_id, hoedanigheid_id
     )
     select json_agg(
         to_jsonb(trg)
@@ -440,7 +445,7 @@ select ($$
            )
     ) as graph
     from tr_graph trg
-    left join tr_graph_ya ya on trg.meetpunt_id=ya.meetpunt_id
+    left join tr_graph_ya ya on trg.meetpunt_id=ya.meetpunt_id and trg.hoedanigheid_id=ya.hoedanigheid_id
     $$) into q;
 q := format(q, x, y, sid, tp);
 return query execute q;
@@ -508,20 +513,33 @@ select ($$
     with tr_base as (
         select * from chemtrend.yearly_average
     )
-    , tr_detail as (
-        select *
-        from tr_base
+    , trend_data as (
+        select * from chemtrend.trend
+        union all
+        select * from chemtrend.measurement
+    )
+    , hoed as (
+        select distinct hoedanigheid_id
+        from trend_data
         where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
         and substance_id = '%3$s'
         and trend_period = '%4$s'
     )
+    , tr_detail as (
+        select tb.*
+        from tr_base tb
+        where meetpunt_id = (select meetpunt_id from chemtrend.location(%1$s,%2$s))
+        and substance_id = '%3$s'
+        and trend_period = '%4$s'
+        and hoedanigheid_id in (select hoedanigheid_id from hoed)
+    )
     , tr_graph as (
-        select location_code, substance_code, unit
+        select location_code, substance_code, unit, hoedanigheid_id
         , json_agg(x_value_step order by x_value_step) x_value
         , json_agg(y_value_step_jgm order by x_value_step) y_value_step_jgm
         , json_agg(y_value_step_krw order by x_value_step) y_value_step_krw
         from tr_detail
-        group by location_code, substance_code, unit
+        group by location_code, substance_code, unit, hoedanigheid_id
     )
     select json_agg(trg.*) as graph
     from tr_graph trg
